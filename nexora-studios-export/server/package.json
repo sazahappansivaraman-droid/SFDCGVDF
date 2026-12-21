@@ -1,0 +1,6 @@
+{
+  "name": "nexora-local-api",
+  "private": true,
+  "type": "module",
+  "dependencies": {}
+}

@@ -1,0 +1,134 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.role == 'admin' ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+      );
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Users: clients can read/create their own profile (forced role='client', membershipPlan='free'),
+    // and update non-privileged fields only. Admins have full access.
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow create: if isOwner(uid)
+        && request.resource.data.role == 'client'
+        && request.resource.data.membershipPlan == 'free';
+      allow update: if isAdmin() || (
+        isOwner(uid)
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.membershipPlan == resource.data.membershipPlan
+        && request.resource.data.membershipStatus == resource.data.membershipStatus
+      );
+      allow delete: if isAdmin();
+    }
+
+    // Public CMS content: readable by all, writable only by admins
+    match /siteContent/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /portfolio/{projectId} {
+      allow read: if resource.data.published == true || isAdmin();
+      allow write: if isAdmin();
+    }
+
+    match /services/{serviceId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /team/{memberId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /faqs/{faqId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /blog/{postId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Reviews: approved reviews are public; users can create pending reviews; admins moderate
+    match /reviews/{reviewId} {
+      allow read: if resource.data.status == 'approved' || isAdmin();
+      allow create: if request.resource.data.status == 'pending'
+        && request.resource.data.isDemo == false;
+      allow update, delete: if isAdmin();
+    }
+
+    // Consultations: clients read own; admins read/manage all; creation via Cloud Function or validated client doc
+    match /consultations/{consultationId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if request.resource.data.status == 'pending';
+      allow update, delete: if isAdmin();
+    }
+
+    // Active Game Projects: owner client or admin can read; only admins write
+    match /projects/{projectId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.clientId == request.auth.uid);
+      allow write: if isAdmin();
+    }
+
+    // Quotations: client can read own and accept/decline sent quotes; admins manage all
+    match /quotations/{quoteId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.clientId == request.auth.uid);
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (
+        isSignedIn()
+        && resource.data.clientId == request.auth.uid
+        && resource.data.status == 'sent'
+        && (request.resource.data.status == 'accepted' || request.resource.data.status == 'declined')
+      );
+    }
+
+    // Invoices & Payments: read-only for owning client; writable only by admin/backend
+    match /invoices/{invoiceId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.clientId == request.auth.uid);
+      allow write: if isAdmin();
+    }
+
+    match /payments/{paymentId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.clientId == request.auth.uid);
+      allow write: if isAdmin();
+    }
+
+    // Project / Agency Conversations
+    match /conversations/{threadId}/messages/{messageId} {
+      allow read, create: if isAdmin() || (
+        isSignedIn() && (
+          threadId == ('general-' + request.auth.uid) ||
+          get(/databases/$(database)/documents/projects/$(threadId)).data.clientId == request.auth.uid
+        )
+      );
+      allow update, delete: if isAdmin();
+    }
+
+    // Support Tickets
+    match /tickets/{ticketId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    // Notifications
+    match /notifications/{notifId} {
+      allow read, update: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create, delete: if isAdmin();
+    }
+  }
+}
